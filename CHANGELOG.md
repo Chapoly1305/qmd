@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `QMD_RRF_WEIGHT` replaces the position-aware RRF/reranker blend tiers
+  (0.75 / 0.60 / 0.40) with one flat weight. With the tiers the reranker can
+  never displace the RRF top result; `QMD_RRF_WEIGHT=0` orders by reranker
+  score alone. On a 50-query internal benchmark with typed lex+vec queries this
+  raised MRR@10 from 0.83 to 0.94 (zerank-2) and 0.90 (Qwen3-Reranker-4B).
+
 ## [2.9.0] - 2026-11-17
 
 QMD adds document processors, metadata filtering, and remote model support.

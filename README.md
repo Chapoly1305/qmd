@@ -570,6 +570,7 @@ The `query` command uses **Reciprocal Rank Fusion (RRF)** with position-aware bl
    - RRF rank 1-3: 75% retrieval, 25% reranker (preserves exact matches)
    - RRF rank 4-10: 60% retrieval, 40% reranker
    - RRF rank 11+: 40% retrieval, 60% reranker (trust reranker more)
+   - `QMD_RRF_WEIGHT=<0..1>` replaces the tiers with one flat retrieval weight. With the tiers the reranker can never displace the RRF #1 (rank 1 scores at least 0.75, rank 2 at most 0.625); `QMD_RRF_WEIGHT=0` orders purely by reranker score, which helps when the reranker is stronger than the retrieval ranking.
 
 **Why this approach**: Pure RRF can dilute exact matches when expanded queries don't match. The top-rank bonus preserves documents that score #1 for the original query. Position-aware blending prevents the reranker from destroying high-confidence retrieval results.
 
@@ -1558,6 +1559,7 @@ llm_cache              -- Cached LLM responses (query expansion, rerank scores)
 | `QMD_LLAMA_GPU` | `auto` | Force llama.cpp GPU backend (`metal`, `vulkan`, `cuda`) or disable GPU with `false` |
 | `QMD_FORCE_CPU` | unset | Set to `1`/`true` to force CPU mode before any CUDA/Vulkan/Metal probing. Equivalent CLI flag: `--no-gpu`. |
 | `QMD_EMBED_PARALLELISM` | automatic | Override embedding/reranking context parallelism (1-8). Windows CUDA defaults to `1` because parallel CUDA contexts can crash with `ggml-cuda.cu:98`; use Vulkan or raise this only if your driver is stable. |
+| `QMD_RRF_WEIGHT` | unset (0.75 / 0.60 / 0.40 by RRF rank) | Flat 0–1 weight of the retrieval rank in the reranker blend (`w·1/rank + (1−w)·rerank`). `0` orders by reranker score only. Invalid values are ignored. |
 
 ## How It Works
 

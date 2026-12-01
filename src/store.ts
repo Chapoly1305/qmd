@@ -6927,6 +6927,32 @@ export function getHybridRrfWeights(rankedListMeta: RankedListMeta[]): number[] 
 }
 
 /**
+ * Parse a flat RRF blend weight (QMD_RRF_WEIGHT). Returns undefined for unset, empty,
+ * non-numeric or out-of-range values, so the position-aware default applies.
+ */
+export function parseRrfWeight(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
+}
+
+/**
+ * Weight of the retrieval position score when blending it with the reranker score:
+ * blended = w * (1 / rrfRank) + (1 - w) * rerankScore.
+ *
+ * Default (no flat weight): 0.75 for RRF ranks 1-3, 0.60 for 4-10, 0.40 below. This protects
+ * the top retrieval results from reranker disagreement, but it also means the reranker can
+ * never displace the RRF top-1: rank 1 always scores >= 0.75, rank 2 at most 0.625.
+ * A flat weight replaces the tiers; 0 orders purely by reranker score.
+ */
+export function rrfBlendWeight(rrfRank: number, flatWeight?: number): number {
+  if (flatWeight !== undefined) return flatWeight;
+  if (rrfRank <= 3) return 0.75;
+  if (rrfRank <= 10) return 0.60;
+  return 0.40;
+}
+
+/**
  * Hybrid search: BM25 + vector + query expansion + RRF + chunked reranking.
  *
  * Pipeline:
@@ -7191,17 +7217,16 @@ export async function hybridQuery(
 
   // Step 7: Blend RRF position score with reranker score
   // Position-aware weights: top retrieval results get more protection from reranker disagreement
+  // (rrfBlendWeight; QMD_RRF_WEIGHT replaces the tiers with one flat weight)
   const candidateMap = new Map(candidates.map(c => [c.file, {
     displayPath: c.displayPath, title: c.title, body: c.body,
   }]));
   const rrfRankMap = new Map(candidates.map((c, i) => [c.file, i + 1]));
 
+  const flatRrfWeight = parseRrfWeight(process.env.QMD_RRF_WEIGHT);
   const blended = reranked.map(r => {
     const rrfRank = rrfRankMap.get(r.file) || candidateLimit;
-    let rrfWeight: number;
-    if (rrfRank <= 3) rrfWeight = 0.75;
-    else if (rrfRank <= 10) rrfWeight = 0.60;
-    else rrfWeight = 0.40;
+    const rrfWeight = rrfBlendWeight(rrfRank, flatRrfWeight);
     const rrfScore = 1 / rrfRank;
     const blendedScore = rrfWeight * rrfScore + (1 - rrfWeight) * r.score;
 
@@ -7606,12 +7631,10 @@ export async function structuredSearch(
   }]));
   const rrfRankMap = new Map(candidates.map((c, i) => [c.file, i + 1]));
 
+  const flatRrfWeight = parseRrfWeight(process.env.QMD_RRF_WEIGHT);
   const blended = reranked.map(r => {
     const rrfRank = rrfRankMap.get(r.file) || candidateLimit;
-    let rrfWeight: number;
-    if (rrfRank <= 3) rrfWeight = 0.75;
-    else if (rrfRank <= 10) rrfWeight = 0.60;
-    else rrfWeight = 0.40;
+    const rrfWeight = rrfBlendWeight(rrfRank, flatRrfWeight);
     const rrfScore = 1 / rrfRank;
     const blendedScore = rrfWeight * rrfScore + (1 - rrfWeight) * r.score;
 

@@ -1,6 +1,6 @@
 /** OpenAI-compatible embeddings selected explicitly by an http[s] API-base#model URI. */
 import { createHash } from "node:crypto";
-import { postModelJson } from "./remote-http.js";
+import { postModelJson, RemoteModelUnavailableError } from "./remote-http.js";
 
 export type RemoteEmbedOptions = {
   dimensions?: number;
@@ -57,7 +57,9 @@ export class RemoteEmbedder {
     const identity = JSON.stringify([
       this.endpoint.apiBase, this.endpoint.modelId,
       this.options.dimensions ?? "server-default", this.options.revision ?? "",
-      "raw-query/title-newline-document/char3600-overlap540/v1",
+      // Qwen3-Embedding queries carry the instruct prefix (see formatQueryForEmbedding).
+      /qwen.*embed|embed.*qwen/i.test(uri) ? "qwen3-instruct-query/title-newline-document/char3600-overlap540/v1"
+        : "raw-query/title-newline-document/char3600-overlap540/v1",
     ]);
     this.modelName = `remote-openai:${createHash("sha256").update(identity).digest("hex")}`;
   }
@@ -76,7 +78,7 @@ export class RemoteEmbedder {
       encoding_format: "float",
       ...(this.options.dimensions !== undefined ? { dimensions: this.options.dimensions } : {}),
     }, this.options.apiKeyEnv, signal);
-    const invalid = () => new Error("Invalid remote embedding response");
+    const invalid = () => new RemoteModelUnavailableError("Invalid remote embedding response");
     if (!record(body) || body.model !== this.endpoint.modelId || !Array.isArray(body.data) || body.data.length !== count) throw invalid();
     const vectors: number[][] = new Array(count);
     let dimension = this.options.dimensions;

@@ -668,6 +668,14 @@ local generation/reranking models. `status` and `doctor` describe remote embeddi
 as configured, **not verified**; they do not probe the server or download/load an
 embedding model. Doctor also skips its native device probe in this mode.
 
+A rerank model can be remote the same way. `models.rerank:
+"http://localhost:9330/v1#zerank-2"` sends one batched `POST {base}/rerank`
+(`{model, query, documents, top_n}`, llama.cpp `--reranking` or Jina format) per
+query. Remote calls time out after `QMD_REMOTE_TIMEOUT_MS` (default 90000). If a
+remote embed or rerank service does not answer, searches degrade instead of
+failing: reranking falls back to the retrieval (RRF) order and a failed query
+embedding leaves only the lexical leg, with a warning on stderr.
+
 The SDK uses the same config, captured per store (later input mutation does not
 change that store's embedding selection):
 

@@ -80,6 +80,7 @@ import { accessSync, constants, existsSync, mkdirSync, statSync, unlinkSync, rea
 import { createRequire } from "node:module";
 import { RemoteEmbedder, isRemoteEmbedModel, type RemoteEmbedOptions } from "./remote-embed.js";
 import { JevReranker, isJevModel, type JevRerankOptions } from "./jev.js";
+import { RemoteReranker, isRemoteRerankModel } from "./remote-rerank.js";
 
 // =============================================================================
 // Embedding Formatting Functions
@@ -100,7 +101,8 @@ export function isQwen3EmbeddingModel(modelUri: string): boolean {
  */
 export function formatQueryForEmbedding(query: string, modelUri?: string): string {
   const uri = modelUri ?? resolveEmbedModel();
-  if (uri.startsWith("remote-openai:") || isRemoteEmbedModel(uri)) return query;
+  // A remote Qwen3-Embedding service still expects the instruct prefix on queries.
+  if ((uri.startsWith("remote-openai:") || isRemoteEmbedModel(uri)) && !isQwen3EmbeddingModel(uri)) return query;
   if (isQwen3EmbeddingModel(uri)) {
     return `Instruct: Retrieve relevant documents for the given query\nQuery: ${query}`;
   }
@@ -1063,6 +1065,7 @@ export class LlamaCpp implements LLM {
   private readonly remoteEmbedder?: RemoteEmbedder;
   private generateModelUri: string;
   private rerankModelUri: string;
+  private remoteReranker: RemoteReranker | null = null;
   private readonly jevReranker?: JevReranker;
   private modelCacheDir: string;
   private expandContextSize: number;
@@ -1111,8 +1114,10 @@ export class LlamaCpp implements LLM {
     this.rerankModelUri = resolveRerankModel({ rerank: config.rerankModel });
     if (isJevModel(this.rerankModelUri)) {
       this.jevReranker = new JevReranker(this.rerankModelUri, config.rerankOptions);
+    } else if (isRemoteRerankModel(this.rerankModelUri)) {
+      this.remoteReranker = new RemoteReranker(this.rerankModelUri, config.rerankOptions);
     } else if (config.rerankOptions !== undefined) {
-      throw new Error("rerankOptions requires a typesafe: rerank model");
+      throw new Error("rerankOptions requires a typesafe: or http[s] rerank model");
     }
     this.modelCacheDir = config.modelCacheDir || MODEL_CACHE_DIR;
     this.expandContextSize = resolveExpandContextSize(config.expandContextSize);
@@ -1143,7 +1148,7 @@ export class LlamaCpp implements LLM {
   }
 
   get rerankModelName(): string {
-    return this.jevReranker?.modelName ?? this.rerankModelUri;
+    return this.jevReranker?.modelName ?? this.remoteReranker?.modelName ?? this.rerankModelUri;
   }
 
   /**
@@ -2101,6 +2106,10 @@ export class LlamaCpp implements LLM {
         }
         return jevReranker.rerank(query, documents, options.signal);
       });
+    }
+    const remoteReranker = this.remoteReranker;
+    if (remoteReranker) {
+      return this.withOperationLease(() => remoteReranker.rerank(query, documents, options.signal));
     }
     if (this._ciMode) throw new Error("LLM operations are disabled in CI (set CI=true)");
     return this.withOperationLease(() => this.rerankOnContexts(query, documents));

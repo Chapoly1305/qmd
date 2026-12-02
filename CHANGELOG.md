@@ -9,6 +9,23 @@
   never displace the RRF top result; `QMD_RRF_WEIGHT=0` orders by reranker
   score alone. On a 50-query internal benchmark with typed lex+vec queries this
   raised MRR@10 from 0.83 to 0.94 (zerank-2) and 0.90 (Qwen3-Reranker-4B).
+- Self-hosted remote reranking: a `models.rerank` of the form
+  `http[s]://host/v1#model-id` sends one batched llama.cpp/Jina-style
+  `POST {base}/rerank` per query (identical texts scored once, at most 128
+  documents). Its cache identity hashes the endpoint, model and revision.
+- Remote Qwen3-Embedding endpoints keep the `Instruct: … Query:` prefix on
+  queries; their vector-space identity changes accordingly, so existing remote
+  Qwen vectors are re-embedded instead of being silently reused.
+- `QMD_REMOTE_TIMEOUT_MS` (default 90 s, was a fixed 30 s) for remote embed and
+  rerank calls, leaving room for a model server that cold-loads on demand.
+
+### Changed
+
+- A remote embed or rerank service that fails to answer (unreachable, non-2xx
+  such as a paused shared GPU pool, timeout, malformed response) no longer fails
+  `query`/`search`: reranking falls back to the RRF order, a failed query
+  embedding skips the vector leg, a one-line warning goes to stderr, and nothing
+  is cached for the failed call. Caller aborts and non-remote errors still fail.
 
 ## [2.9.0] - 2026-11-17
 

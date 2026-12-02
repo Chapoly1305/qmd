@@ -11,6 +11,7 @@
  *   const store = createStore();
  */
 
+import { isRemoteModelUnavailable } from "./remote-http.js";
 import { openDatabase, loadSqliteVec } from "./db.js";
 // The embed lock is the one crash-safe cross-process domain for embedding this
 // index; store.ts is where every embed entry point (SDK, CLI, direct calls)
@@ -6041,6 +6042,17 @@ export async function rerank(query: string, documents: { file: string; text: str
   return results;
 }
 
+/**
+ * A remote model service (embed or rerank) that fails to answer must not fail the search:
+ * a shared GPU pool pauses while its owner uses the card. Returns true when the caller should
+ * continue without that leg (and must not cache anything for it); false means rethrow.
+ */
+function degradeOnRemoteFailure(error: unknown, signal: AbortSignal | undefined, leg: string): boolean {
+  if (signal?.aborted || !isRemoteModelUnavailable(error)) return false;
+  process.stderr.write(`QMD Warning: remote ${leg} unavailable; continuing without it.\n`);
+  return true;
+}
+
 // =============================================================================
 // Reciprocal Rank Fusion
 // =============================================================================
@@ -7065,7 +7077,12 @@ export async function hybridQuery(
     hooks?.onEmbedStart?.(textsToEmbed.length);
     const embedStart = Date.now();
     signal?.throwIfAborted();
-    const embeddings = await llm.embedBatch(textsToEmbed, signal ? { signal } : undefined);
+    let embeddings: Awaited<ReturnType<typeof llm.embedBatch>> = [];
+    try {
+      embeddings = await llm.embedBatch(textsToEmbed, signal ? { signal } : undefined);
+    } catch (error) {
+      if (!degradeOnRemoteFailure(error, signal, "query embedding")) throw error;
+    }
     signal?.throwIfAborted();
     hooks?.onEmbedDone?.(Date.now() - embedStart);
     signal?.throwIfAborted();
@@ -7147,7 +7164,7 @@ export async function hybridQuery(
     docChunkMap.set(cand.file, { chunks, bestIdx });
   }
 
-  if (skipRerank) {
+  const rrfOnlyResults = () => {
     // Skip LLM reranking — return candidates scored by RRF only
     const seenFiles = new Set<string>();
     const rrfResults = candidates
@@ -7198,7 +7215,8 @@ export async function hybridQuery(
     const results = attachResultMetadata(store.db, rrfResults);
     signal?.throwIfAborted();
     return results;
-  }
+  };
+  if (skipRerank) return rrfOnlyResults();
 
   // Step 6: Rerank chunks (NOT full bodies)
   const chunksToRerank: { file: string; text: string }[] = [];
@@ -7211,7 +7229,13 @@ export async function hybridQuery(
 
   hooks?.onRerankStart?.(chunksToRerank.length);
   const rerankStart = Date.now();
-  const reranked = await store.rerank(query, chunksToRerank, undefined, intent, signal);
+  let reranked: Awaited<ReturnType<typeof store.rerank>>;
+  try {
+    reranked = await store.rerank(query, chunksToRerank, undefined, intent, signal);
+  } catch (error) {
+    if (!degradeOnRemoteFailure(error, signal, "reranker")) throw error;
+    return rrfOnlyResults();
+  }
   signal?.throwIfAborted();
   hooks?.onRerankDone?.(Date.now() - rerankStart);
 
@@ -7482,7 +7506,12 @@ export async function structuredSearch(
       hooks?.onEmbedStart?.(textsToEmbed.length);
       const embedStart = Date.now();
       signal?.throwIfAborted();
-      const embeddings = await llm.embedBatch(textsToEmbed, signal ? { signal } : undefined);
+      let embeddings: Awaited<ReturnType<typeof llm.embedBatch>> = [];
+      try {
+        embeddings = await llm.embedBatch(textsToEmbed, signal ? { signal } : undefined);
+      } catch (error) {
+        if (!degradeOnRemoteFailure(error, signal, "query embedding")) throw error;
+      }
       signal?.throwIfAborted();
       hooks?.onEmbedDone?.(Date.now() - embedStart);
       signal?.throwIfAborted();
@@ -7557,7 +7586,7 @@ export async function structuredSearch(
     docChunkMap.set(cand.file, { chunks, bestIdx });
   }
 
-  if (skipRerank) {
+  const rrfOnlyResults = () => {
     // Skip LLM reranking — return candidates scored by RRF only
     const seenFiles = new Set<string>();
     const rrfResults = candidates
@@ -7608,7 +7637,8 @@ export async function structuredSearch(
     const results = attachResultMetadata(store.db, rrfResults);
     signal?.throwIfAborted();
     return results;
-  }
+  };
+  if (skipRerank) return rrfOnlyResults();
 
   // Step 5: Rerank chunks
   const chunksToRerank: { file: string; text: string }[] = [];
@@ -7621,7 +7651,13 @@ export async function structuredSearch(
 
   hooks?.onRerankStart?.(chunksToRerank.length);
   const rerankStart2 = Date.now();
-  const reranked = await store.rerank(primaryQuery, chunksToRerank, undefined, intent, signal);
+  let reranked: Awaited<ReturnType<typeof store.rerank>>;
+  try {
+    reranked = await store.rerank(primaryQuery, chunksToRerank, undefined, intent, signal);
+  } catch (error) {
+    if (!degradeOnRemoteFailure(error, signal, "reranker")) throw error;
+    return rrfOnlyResults();
+  }
   signal?.throwIfAborted();
   hooks?.onRerankDone?.(Date.now() - rerankStart2);
 
